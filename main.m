@@ -1,138 +1,180 @@
 clear
 clc
 
-%% Parametres
+%% Liste des codes a simuler.
+codes = {
+    %'cc_2_3',      poly2trellis(2, [2 3]),         -2,  9;
+    'cc_5_7',      poly2trellis(3, [5 7]),         -2,  7;
+    'cc_13_15',    poly2trellis(4, [13 15]),       -2,  7;
+    %'cc_133_171',  poly2trellis(7, [133 171]),     -2,  5;
+    % Partie 2.5 : codes recursifs
+    'cc_1_5s7',    poly2trellis(3, [7 5], 7),      -2,  7;
+    'cc_1_13s15',  poly2trellis(4, [15 13], 15),   -2,  6;
+};
+
+choix = 1:size(codes, 1);   % Indices des codes a simuler.
+
+%% Parametres de simulation
 % -------------------------------------------------------------------------
-K = 1024; % Nombre de bits de message
-N = 1024; % Nombre de bits cod�s par trame (cod�e)
+K = 1024;                   % Nombre de bits de message par trame
+M = 2;                      % Modulation BPSK <=> 2 symboles
 
-R = K/N; % Rendement de la communication
+EbN0dB_step = 0.5;          % Pas de EbN0 (dB)
 
-M = 2;   % Modulation BPSK <=> 2 symboles
+nbrErreur = 100;            % Nombre d'erreurs a observer par point
+nbrBitMax = 2e7;            % Plafond de bits simules par point
+TEBMin    = 3e-6;           % Les points sous ce TEB sont consideres non fiables
 
-EbN0dB_min  = 0; % Minimum de EbN0
-EbN0dB_max  = 10; % Maximum de EbN0
-EbN0dB_step = 1;% Pas de EbN0
+nbrTramesDebit = 300;       % Nombre de trames pour la mesure du debit (serie)
 
-nbrErreur  = 100;  % Nombre d'erreurs à observer avant de calculer un BER
-nbrBitMax = 100e6;% Nombre de bits max à simuler
-TEBMin     = 1e-5; % BER min
-
-EbN0dB  = EbN0dB_min:EbN0dB_step:EbN0dB_max;     % Points de EbN0 en dB � simuler
-EbN0    = 10.^(EbN0dB/10);% Points de EbN0 � simuler
-EsN0    = R*log2(M)*EbN0; % Points de EsN0
-sigmaz2 = 1./(2 * EsN0);  % Variance de bruit pour chaque EbN0
-
-%% Initialisation des vecteurs de r�sultats
-TEP = zeros(1,length(EbN0dB));
-TEB = zeros(1,length(EbN0dB));
-
-Pb_u = qfunc(sqrt(2*EbN0)); % Probabilité d'erreur non codée
-Pe_u = 1-(1-Pb_u).^K;
-
-%% Préparation de l'affichage
-figure(1)
-semilogy(EbN0dB,Pb_u,'--', 'LineWidth',1.5,'DisplayName','Pb (BPSK théorique)');
-hold('on')
-semilogy(EbN0dB,Pe_u,'--', 'LineWidth',1.5,'DisplayName','Pe (BPSK théorique)');
-hTEB = semilogy(EbN0dB,TEB,'LineWidth',1.5,'XDataSource','EbN0dB', 'YDataSource','TEB', 'DisplayName','TEB Monte Carlo');
-hTEP = semilogy(EbN0dB,TEP,'LineWidth',1.5,'XDataSource','EbN0dB', 'YDataSource','TEP', 'DisplayName','TEP Monte Carlo');
-ylim([1e-6 1])
-grid on
-xlabel('$\frac{E_b}{N_0}$ en dB','Interpreter', 'latex', 'FontSize',14)
-ylabel('TEB / TEP','Interpreter', 'latex', 'FontSize',14)
-legend()
-
-%% Préparation de l'affichage en console
-
-line       =  '|------------|---------------|------------|------------|----------|----------|------------------|-------------------|--------------|\n';
-msg_header =  '|  Eb/N0 dB  |    Bit nbr    |  Bit err   |  Pqt err   |   TEB    |   TEP    |     Debit Tx     |      Debit Rx     | Tps restant  |\n';
-msgFormat  =  '|   %7.2f  |   %9d   |  %9d |  %9d | %2.2e | %2.2e |  %10.2f MO/s |   %10.2f MO/s |   %8.2f s |\n';
-fprintf(line      );
-fprintf(msg_header);
-fprintf(line      );
-
-
-%% Simulation
-for iSNR = 1:length(EbN0dB)
-    reverseStr = ''; % Pour affichage en console stat_erreur
-    
-    pqtNbr  = 0; % Nombre de paquets envoy�s
-    bitErr  = 0; % Nombre de bits faux
-    pqtErr  = 0; % Nombre de paquets faux
-    T_rx = 0;
-    T_tx = 0;
-    general_tic = tic;
-    while (bitErr < nbrErreur && pqtNbr*K < nbrBitMax)
-        pqtNbr = pqtNbr + 1;
-        
-        %% Emetteur
-        tx_tic  = tic;                 % Mesure du d�bit d'encodage
-        u       = randi([0,1],K,1);    % G�n�ration du message al�atoire
-        c       = u;                   % Encodage
-        x       = 1-2*c;               % Modulation QPSK
-        T_tx    = T_tx+toc(tx_tic);    % Mesure du d�bit d'encodage
-        debitTX = pqtNbr*K/8/T_tx/1e6;
-        
-        %% Canal
-        z = sqrt(sigmaz2(iSNR)) * randn(size(x)); % G�n�ration du bruit blanc gaussien
-        y = x + z;                          % Ajout du bruit blanc gaussien
-        
-        %% Recepteur
-        rx_tic = tic;                  % Mesure du d�bit de d�codage
-        Lc      = 2*y/sigmaz2(iSNR);   % D�modulation (retourne des LLRs)
-        u_rec   = double(Lc(1:K) < 0); % Message re�u
-        
-        BE      = sum(u(:) ~= u_rec(:)); % Nombre de bits faux sur cette trame
-        bitErr  = bitErr + BE;
-        pqtErr  = pqtErr + double(BE>0);
-        T_rx    = T_rx + toc(rx_tic);  % Mesure du d�bit de d�codage
-        debitRX = pqtNbr*K/8/T_rx/1e6;
-        
-        %% Affichage du r�sultat
-        if mod(pqtNbr,100) == 1
-            pct1 = bitErr/nbrErreur;
-            pct2 = pqtNbr*K/nbrBitMax;
-            pct  = max(pct1, pct2);
-            
-            display_str = sprintf(msgFormat,...
-                EbN0dB(iSNR),               ... % EbN0 en dB
-                pqtNbr*K,                   ... % Nombre de bits envoy�s
-                bitErr,                     ... % Nombre d'erreurs observ�es
-                pqtErr,                     ... % Nombre d'erreurs observ�es
-                bitErr/(pqtNbr*K),          ... % TEB
-                pqtErr/pqtNbr,              ... % TEP
-                debitTX,                    ... % D�bit d'encodage
-                debitRX,                    ... % D�bit de d�codage
-                toc(general_tic)/pct*(1-pct)); % Temps restant
-            lr = length(reverseStr);
-            msg_sz =  fprintf([reverseStr, display_str]);
-            reverseStr = repmat(sprintf('\b'), 1, msg_sz-lr);
-            
-            TEB(iSNR) = bitErr/(pqtNbr*K);
-            TEP(iSNR) = pqtErr/pqtNbr;
-            refreshdata(hTEB);
-            refreshdata(hTEP);
-        end
-        
-    end
-    
-    display_str = sprintf(msgFormat, EbN0dB(iSNR), pqtNbr*K, bitErr, pqtErr, bitErr/(pqtNbr*K), pqtErr/pqtNbr, debitTX, debitRX, 0);
-    fprintf(reverseStr);
-    msg_sz =  fprintf(display_str);
-    reverseStr = repmat(sprintf('\b'), 1, msg_sz);
-    
-    TEB(iSNR) = bitErr/(pqtNbr*K);
-    TEP(iSNR) = pqtErr/pqtNbr;
-    refreshdata(hTEB);
-    refreshdata(hTEP);
-    drawnow limitrate
-    
-    if TEB(iSNR) < TEBMin
-        break
-    end
-    
+%% Calcul parallèle.
+% -------------------------------------------------------------------------
+if isempty(gcp('nocreate'))
+    parpool('local', 8);    % J'ai 8 coeurs sur ma machine.
 end
-fprintf(line      );
-%%
-save('NC.mat','EbN0dB','TEB', 'TEP', 'R', 'K', 'N', 'Pb_u', 'Pe_u')
+
+%% Boucle sur les codes.
+% -------------------------------------------------------------------------
+for iCode = choix
+    nom      = codes{iCode, 1};
+    treillis = codes{iCode, 2};
+
+    nMemory = log2(treillis.numStates);             % Memoire m du code
+    n       = log2(treillis.numOutputSymbols);      % Bits codes par section
+    N       = (K + nMemory) * n;                    % Bits codes par trame (treillis ferme)
+    R       = K / N;                                % Rendement (fermeture incluse)
+
+    EbN0dB = codes{iCode, 3} : EbN0dB_step : codes{iCode, 4};   % Points a simuler
+    EbN0   = 10.^(EbN0dB/10);
+    EsN0   = R * log2(M) * EbN0;
+    sigmaz2 = 1 ./ (2 * EsN0);                      % Variance du bruit
+
+    sigmaz2_sim = fliplr(sigmaz2);
+    nPts = numel(EbN0dB);
+
+    TEB_sim = zeros(1, nPts);
+    TEP_sim = zeros(1, nPts);
+
+    fprintf('\n=== %s : %d etats, R = %.3f, %d points ===\n', nom, treillis.numStates, R, nPts);
+    t_code = tic;
+
+    parfor iSNR = 1:nPts
+        pqtNbr = 0;     % Nombre de trames envoyees
+        bitErr = 0;     % Nombre de bits faux
+        pqtErr = 0;     % Nombre de trames fausses
+        sig    = sqrt(sigmaz2_sim(iSNR));
+
+        while (bitErr < nbrErreur && pqtNbr * K < nbrBitMax)
+            pqtNbr = pqtNbr + 1;
+
+            u = randi([0, 1], K, 1);            % Message aleatoire
+            c = cc_encode_fast(u, treillis);    % Encodage (treillis ferme)
+            x = 1 - 2 * c;                      % Modulation BPSK
+            y = x + sig * randn(size(x));       % Canal AWGN
+            Lc = 2 * y / sigmaz2_sim(iSNR);     % Demodulation : LLR
+            u_dec = cc_decode_fast(Lc, treillis);   % Viterbi souple
+
+            BE = sum(u(:) ~= reshape(u_dec(1:K), [], 1));   % Erreurs de la trame
+            bitErr = bitErr + BE;
+            pqtErr = pqtErr + double(BE > 0);
+        end
+
+        TEB_sim(iSNR) = bitErr / (pqtNbr * K);
+        TEP_sim(iSNR) = pqtErr / pqtNbr;
+    end
+
+    % Retour a l'ordre croissant de EbN0
+    TEB = fliplr(TEB_sim);
+    TEP = fliplr(TEP_sim);
+
+    % Les points sous TEBMin ou sans erreur ne sont pas fiables : on les met a 0
+    % (ils sont ignores au trace).
+    TEP(TEB < TEBMin) = 0;
+    TEB(TEB < TEBMin) = 0;
+
+    fprintf('Simulation terminee en %.1f s\n', toc(t_code));
+
+    %% Mesure du debit (en serie, dernier point de EbN0)
+    sig = sqrt(sigmaz2(end));
+    T_tx = 0; T_rx = 0;
+    for p = 1:nbrTramesDebit
+        t0 = tic;
+        u = randi([0, 1], K, 1);
+        c = cc_encode_fast(u, treillis);
+        x = 1 - 2 * c;
+        T_tx = T_tx + toc(t0);
+
+        y = x + sig * randn(size(x));
+        Lc = 2 * y / sigmaz2(end);
+
+        t0 = tic;
+        cc_decode_fast(Lc, treillis);
+        T_rx = T_rx + toc(t0);
+    end
+    debitTX = nbrTramesDebit * K / 8 / T_tx / 1e6;     % Mo/s
+    debitRX = nbrTramesDebit * K / 8 / T_rx / 1e3;     % ko/s (comme le script d'origine)
+    fprintf('Debit Tx : %.2f Mo/s | Debit Rx : %.2f ko/s\n', debitTX, debitRX);
+
+    %% Grandeurs pour le tableau de synthese
+    dspec = distspec(treillis);
+    dfree = dspec.dfree;
+
+    %% Reference non codee
+    Pb_u = qfunc(sqrt(2 * EbN0));       % Probabilite d'erreur binaire non codee
+    Pe_u = 1 - (1 - Pb_u).^K;           % Probabilite d'erreur par trame
+
+    %% Sauvegarde : un fichier par code
+    save([nom '.mat'], 'EbN0dB', 'TEB', 'TEP', 'R', 'K', 'N', 'Pb_u', 'Pe_u', ...
+        'debitTX', 'debitRX', 'dfree', 'nMemory');
+
+    %% Affichage console
+    fprintf('|  Eb/N0 dB  |    TEB    |    TEP    |\n');
+    for i = 1:nPts
+        fprintf('|   %7.2f  |  %.2e |  %.2e |\n', EbN0dB(i), TEB(i), TEP(i));
+    end
+end
+
+%% Trace de tous les codes sur un meme graphique
+% -------------------------------------------------------------------------
+grandeur = 'TEP';           % Grandeur a afficher : 'TEB' ou 'TEP'
+
+figure(1); clf; hold on
+EbN0_ref = -2:0.1:12;
+Pb_ref = qfunc(sqrt(2 * 10.^(EbN0_ref/10)));    % BPSK non code : probabilite d'erreur binaire
+if strcmp(grandeur, 'TEP')
+    semilogy(EbN0_ref, 1 - (1 - Pb_ref).^K, 'k--', ...      % Probabilite d'erreur par trame non codee
+        'LineWidth', 1.5, 'DisplayName', 'BPSK non code');
+else
+    semilogy(EbN0_ref, Pb_ref, 'k--', ...
+        'LineWidth', 1.5, 'DisplayName', 'BPSK non code');
+end
+
+fprintf('\n=== Synthese ===\n');
+fprintf('|    Code     | R ouvert | m | Etats | dfree | EbN0 @1e-5 | Gain (dB) | Debit Rx (ko/s) |\n');
+EbN0_nc = 10 * log10(qfuncinv(1e-5)^2 / 2);     % EbN0 non code pour Pb = 1e-5
+
+for iCode = choix
+    nom = codes{iCode, 1};
+    r = load([nom '.mat']);
+    ok = r.TEB > 0;                              % points fiables seulement
+    courbe = r.(grandeur);                       % TEB ou TEP selon l'option
+    semilogy(r.EbN0dB(ok), courbe(ok), 'o-', 'LineWidth', 1.5, ...
+        'DisplayName', strrep(nom, '_', ' '));
+
+    % EbN0 pour TEB = 1e-5 par interpolation (si le point est atteint)
+    EbN0_1e5 = NaN;
+    if any(ok) && min(r.TEB(ok)) < 1e-5
+        x = r.EbN0dB(ok); y = log10(r.TEB(ok));
+        [y, idx] = sort(y); x = x(idx);
+        [y, ia] = unique(y); x = x(ia);
+        EbN0_1e5 = interp1(y, x, -5);
+    end
+    fprintf('| %-11s |   1/2    | %d |  %3d  |  %3d  |   %6.2f   |  %6.2f   |   %10.2f    |\n', ...
+        nom, r.nMemory, 2^r.nMemory, r.dfree, EbN0_1e5, EbN0_nc - EbN0_1e5, r.debitRX);
+end
+
+set(gca, 'YScale', 'log');
+ylim([1e-6 1]); xlim([-2 12]); grid on
+xlabel('$\frac{E_b}{N_0}$ en dB', 'Interpreter', 'latex', 'FontSize', 14)
+ylabel(grandeur, 'Interpreter', 'latex', 'FontSize', 14)
+legend('Location', 'southwest')
